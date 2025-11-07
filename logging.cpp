@@ -3,15 +3,13 @@
 // Project headers
 #include "logging.hpp"
 
-#include "exceptions.hpp"
-
-#include "utils/numbers.hpp"
-
 // Standard headers
 #include <array>
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 
 // External headers
@@ -71,7 +69,9 @@ namespace {
                      size_t basePos, fmt::string_view threadName, fmt::string_view msg,
                      size_t bodyPos, size_t logFilePos) {
         // Extract just the message body (after the header)
-        auto body = msg.substr(bodyPos);
+        fmt::string_view body = bodyPos < msg.size()
+            ? fmt::string_view(msg.data() + bodyPos, msg.size() - bodyPos)
+            : fmt::string_view();
 
         std::string formatted_msg;
         if (use_timestamp) {
@@ -155,7 +155,7 @@ auto set_level(string_view level_name) -> void {
     if (auto it = name_to_level.find(level_name); it != name_to_level.end()) {
         level = it->second;
     } else {
-        throw AnerisError("invalid logging level {}", level_name);
+        throw std::runtime_error(fmt::format("invalid logging level {}", level_name));
     }
     fmtlog::setLogLevel(to_fmtlog_level(level));
 }
@@ -172,7 +172,7 @@ auto init_logging(
         if (auto it = name_to_level.find(*level_name); it != name_to_level.end()) {
             level = it->second;
         } else {
-            throw AnerisError("invalid logging level {}", *level_name);
+            throw std::runtime_error(fmt::format("invalid logging level {}", *level_name));
         }
     }
 
@@ -191,7 +191,7 @@ auto init_logging(
         }
 
         // Disable fmtlog's built-in file output - we handle it in the callback
-        fmtlog::setLogFile(nullptr, false);
+        fmtlog::setLogFile(static_cast<FILE*>(nullptr), false);
 
         // Set empty header pattern - we do all formatting in callback
         fmtlog::setHeaderPattern("");

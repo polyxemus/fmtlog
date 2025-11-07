@@ -2,17 +2,14 @@
 
 #pragma once
 // Project headers
-#include "utils/containers.hpp"
-#include "utils/format.hpp"
-
 #include <fmt/compile.h>
 #include <fmt/core.h>
 #include <fmt/format.h>
-#include <glaze/glaze.hpp>
 
 // Standard headers
 #include <array>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,43 +28,36 @@ using namespace std::literals;
 namespace fs = std::filesystem;
 
 namespace logging {
-    // Map our level enum to fmtlog's LogLevel
-    enum class level_enum : uint8_t {
-        trace = fmtlog::DBG,
-        debug = fmtlog::DBG,
-        info = fmtlog::INF,
-        warn = fmtlog::WRN,
-        err = fmtlog::ERR,
-        critical = fmtlog::ERR,
-        off = fmtlog::OFF
-    };
-} // namespace logging
 
-template <>
-struct glz::meta<logging::level_enum> {
-    // clang-format off
-    using T = logging::level_enum;
-    using enum T;
-    static constexpr string_view name = "level_enum";
-    static constexpr auto value = enumerate(
-        "TRACE", trace,
-        "DEBUG", debug,
-        "INFO", info,
-        "WARNING", warn,
-        "ERROR", err,
-        "FATAL", critical,
-        "OFF", off
-    );
-    // clang-format on
+// Map our level enum to fmtlog's LogLevel
+enum class level_enum : uint8_t {
+    trace = fmtlog::DBG,
+    debug = fmtlog::DBG,
+    info = fmtlog::INF,
+    warn = fmtlog::WRN,
+    err = fmtlog::ERR,
+    critical = fmtlog::ERR,
+    off = fmtlog::OFF
 };
-
-
-namespace logging {
 
 template <typename... Args>
 using format_string_t = fmt::format_string<Args...>;
 
-static constexpr auto name_to_level = make_enum_name_map<level_enum>();
+// Simple enum name to value map for level_enum
+inline const std::map<string_view, level_enum>& get_name_to_level_map() {
+    static const std::map<string_view, level_enum> map = {
+        {"TRACE", level_enum::trace},
+        {"DEBUG", level_enum::debug},
+        {"INFO", level_enum::info},
+        {"WARNING", level_enum::warn},
+        {"ERROR", level_enum::err},
+        {"FATAL", level_enum::critical},
+        {"OFF", level_enum::off}
+    };
+    return map;
+}
+
+static inline const auto& name_to_level = get_name_to_level_map();
 static constexpr auto default_pattern = "-%L- pds: %v"sv;
 static constexpr auto asctime_pattern = "[%Y-%m-%d %H:%M:%S,%e] -%L- pds: %v"sv;
 
