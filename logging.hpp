@@ -207,8 +207,6 @@ inline auto set_level(level_enum lvl) -> void {
     fmtlog::setLogLevel(to_fmtlog_level(lvl));
 }
 
-inline auto flush() -> void {
-    fmtlog::poll(true);
-}
+auto flush() -> void;
 
 } // namespace logging

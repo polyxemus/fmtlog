@@ -31,9 +31,85 @@ namespace {
     std::optional<fs::path> current_log_file;
     FILE* log_fp = nullptr;
     bool use_colors = true;
+    bool use_timestamp = false;
     std::once_flag init_flag;
     std::unique_ptr<std::thread> polling_thread;
     std::atomic<bool> should_stop_polling{false};
+
+    // ANSI color codes matching original spdlog implementation
+    constexpr auto reset = "\033[m"sv;
+    constexpr auto cyan_bold = "\033[1;36m"sv;
+    constexpr auto green_bold = "\033[1;32m"sv;
+    constexpr auto black = "\033[m"sv;
+    constexpr auto yellow_bold = "\033[1;33m"sv;
+    constexpr auto dark_yellow_bold = "\033[1;38;5;142m"sv;
+    constexpr auto red_bold = "\033[1;31m"sv;
+    constexpr auto magenta_bold = "\033[1;35m"sv;
+
+    auto get_level_color(fmtlog::LogLevel level) -> string_view {
+        switch (level) {
+            case fmtlog::DBG: return green_bold;
+            case fmtlog::INF: return black;
+            case fmtlog::WRN: return yellow_bold;
+            case fmtlog::ERR: return red_bold;
+            default: return black;
+        }
+    }
+
+    auto get_level_string(fmtlog::LogLevel level) -> string_view {
+        switch (level) {
+            case fmtlog::DBG: return "D"sv;
+            case fmtlog::INF: return "I"sv;
+            case fmtlog::WRN: return "W"sv;
+            case fmtlog::ERR: return "E"sv;
+            default: return "?"sv;
+        }
+    }
+
+    // Custom log callback to format messages exactly like spdlog did
+    void log_callback(int64_t ns, fmtlog::LogLevel level, fmt::string_view location,
+                     size_t basePos, fmt::string_view threadName, fmt::string_view msg,
+                     size_t bodyPos, size_t logFilePos) {
+        // Extract just the message body (after the header)
+        auto body = msg.substr(bodyPos);
+
+        std::string formatted_msg;
+        if (use_timestamp) {
+            // Format: [%Y-%m-%d %H:%M:%S,%e] -%L- pds: %v
+            auto time_ns = ns;
+            auto time_s = time_ns / 1000000000;
+            auto time_ms = (time_ns / 1000000) % 1000;
+            std::time_t time_t_val = time_s;
+            std::tm tm_val;
+            localtime_r(&time_t_val, &tm_val);
+
+            char time_buf[64];
+            std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M:%S", &tm_val);
+
+            formatted_msg = fmt::format("[{},{:03d}] -{}- pds: {}",
+                                       time_buf, time_ms,
+                                       get_level_string(level), body);
+        } else {
+            // Format: -%L- pds: %v
+            formatted_msg = fmt::format("-{}- pds: {}", get_level_string(level), body);
+        }
+
+        // Write to stderr with color if terminal
+        if (use_colors && isatty(STDERR_FILENO)) {
+            auto color = get_level_color(level);
+            auto colored = fmt::format("{}{}{}\n", color, formatted_msg, reset);
+            fwrite(colored.data(), 1, colored.size(), stderr);
+        } else {
+            auto plain = fmt::format("{}\n", formatted_msg);
+            fwrite(plain.data(), 1, plain.size(), stderr);
+        }
+
+        // Write plain text to file
+        if (log_fp) {
+            auto plain = fmt::format("{}\n", formatted_msg);
+            fwrite(plain.data(), 1, plain.size(), log_fp);
+        }
+    }
 }
 
 //============================================================================
@@ -60,7 +136,6 @@ auto log_status(bool success) -> void {
         fflush(log_fp);
     }
     fflush(stderr);
-    fmtlog::poll(true);
 }
 
 auto log_raw(string_view msg) -> void {
@@ -106,19 +181,23 @@ auto init_logging(
         fmtlogWrapper<>::impl.init();
 
         use_colors = color;
+        use_timestamp = timestamp;
 
         // Set up file logging if requested
         if (log_file) {
             current_log_file = *log_file;
             // Open file for appending
             log_fp = fopen(log_file->c_str(), "a");
-            if (log_fp) {
-                fmtlog::setLogFile(log_fp, false);  // We manage the FILE*
-            }
-        } else {
-            // Log to stderr by default
-            fmtlog::setLogFile(stderr, false);
         }
+
+        // Disable fmtlog's built-in file output - we handle it in the callback
+        fmtlog::setLogFile(nullptr, false);
+
+        // Set empty header pattern - we do all formatting in callback
+        fmtlog::setHeaderPattern("");
+
+        // Register our custom callback for all log levels
+        fmtlog::setLogCB(log_callback, fmtlog::DBG);
 
         // Start polling thread to collect and write logs
         fmtlog::startPollingThread(1000000);  // Poll every 1ms
@@ -129,6 +208,16 @@ auto init_logging(
 
 auto get_log_file() -> optional<fs::path> {
     return current_log_file;
+}
+
+auto flush() -> void {
+    // Poll fmtlog to process all pending messages
+    fmtlog::poll(true);
+    // Flush our file handles
+    fflush(stderr);
+    if (log_fp) {
+        fflush(log_fp);
+    }
 }
 
 // endregion
